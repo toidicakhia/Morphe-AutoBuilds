@@ -1,384 +1,326 @@
 <div align="center">
 
-# 🔧 Automated Android Build Pipeline
+# 🔧 Morphe AutoBuilds — toidicakhia fork
 
-[![Daily Build](https://img.shields.io/github/actions/workflow/status/RookieEnough/Morphe-AutoBuilds/patch.yml?label=Daily%20Build&style=for-the-badge&color=2ea44f)](https://github.com/RookieEnough/Morphe-AutoBuilds/actions/workflows/patch.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/toidicakhia/Morphe-AutoBuilds/patch.yml?label=Build&style=for-the-badge&color=2ea44f)](https://github.com/toidicakhia/Morphe-AutoBuilds/actions/workflows/patch.yml)
 [![Python Version](https://img.shields.io/badge/Python-3.11%2B-blue?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![License](https://img.shields.io/github/license/RookieEnough/Revanced-AutoBuilds?style=for-the-badge&color=orange)](LICENSE)
-
-
-<p align="center">
-  <a href="https://ko-fi.com/rookie_z" target="_blank"><img src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" height="30" style="height:30px; border-radius:8px; display:inline-block;" alt="Donate via Ko-fi" /></a>
-  &nbsp;&nbsp;
-  <a href="https://buymeachai.ezee.li/RookieZ" target="_blank"><img src="https://raw.githubusercontent.com/TakiShiwa/donate-with-upi/ffbb38749891aeb62e758a3692698e346e3df2da/Button/SVG/UPI-light-blue-01.svg" height="30" style="height:30px; border-radius:8px; display:inline-block;" alt="Donate via UPI" /></a>
-  <br />
-  <a href="https://paypal.me/RookieEnough" target="_blank"><img src="https://raw.githubusercontent.com/stefan-niedermann/paypal-donate-button/master/paypal-donate-button.png" height="50" style="height:50px; border-radius:8px; display:inline-block; margin-top:8px;" alt="Donate via PayPal" /></a>
-</p>
-
-
+[![Latest release](https://img.shields.io/github/v/release/toidicakhia/Morphe-AutoBuilds?label=Latest%20release&style=for-the-badge&color=blue)](https://github.com/toidicakhia/Morphe-AutoBuilds/releases/tag/latest)
 
 <p align="center">
-  <strong>Config-driven CI builds for Android</strong><br>
-  Multi-source • Multi-architecture • GitHub Actions Powered
+  <strong>Config-driven patch builds for Android — 24 curated apps, single-job GitHub workflow</strong>
 </p>
 
 <p align="center">
-A sophisticated, automated pipeline that assembles installable Android applications for <strong>non-rooted devices</strong>. The system fetches build tooling, downloads base APKs from multiple sources, applies community build configurations, and produces architecture-specific outputs.
+A Python pipeline that downloads stock APKs from multiple mirrors, applies
+community Morphe/ReVanced patch bundles, strips unused ABIs, and signs the
+results with a consistent keystore — ready to install on non-rooted devices.
+Built APKs are published to the fork's
+<a href="https://github.com/toidicakhia/Morphe-AutoBuilds/releases/tag/latest">GitHub <code>latest</code> release</a>.
 </p>
-
-[![Report Bug](https://img.shields.io/badge/Report%20Bug-0A0A0A?style=flat&logo=github&logoColor=white)](https://github.com/RookieEnough/Morphe-AutoBuilds/issues)
-[![Request Feature](https://img.shields.io/badge/Request%20Feature-0A0A0A?style=flat&logo=github&logoColor=white)](https://github.com/RookieEnough/Morphe-AutoBuilds/issues)
-
 
 </div>
 
 ---
 
-## ⚡ At a Glance
+## 📦 Downloads
 
-> **Note:** This repository hosts **no downloadable files**. Builds are produced automatically every day at 06:00 UTC for personal use. See the [Disclaimer](#️-disclaimer--legal) below.
+Pre-built APKs live in the [**`latest` release**](https://github.com/toidicakhia/Morphe-AutoBuilds/releases/tag/latest)
+alongside a `manifest.json` describing every entry (app, source, arch,
+version, filename). Pick the APK matching your device architecture:
 
-### 📱 Supported Apps & Architectures
+* `universal` — one APK for every device
+* `arm64-v8a` — 64-bit ARM only (most modern phones)
+* `armeabi-v7a` — 32-bit ARM only
 
-The full list of supported apps lives in [`patch-config.json`](patch-config.json) (100 apps and growing). Each app can target `arm64-v8a`, `armeabi-v7a`, and/or `universal` builds, configured in [`arch-config.json`](arch-config.json).
-
-*( Legend: ✅ = Available / ❌ = Not configured )*
-
----
-
-## ✨ Key Features
-
-This repository utilizes a robust Python-based pipeline to ensure high reliability and optimization.
-
-* **Fully Automated:** GitHub Actions workflow executes daily at 06:00 UTC, requiring zero manual intervention.
-* **Architecture Optimization:** Builds specific `arm64-v8a`, `armeabi-v7a`, and `universal` APKs to reduce file size and improve performance on target devices.
-* **Multi-Source Strategy:** Intelligent fetching from APKMirror, APKPure, and Uptodown ensures high success rates even if one source is down. Uptodown downloads resolve through its mobile API, which is not behind the Turnstile challenge that now guards the website download flow.
-* **Granular Build Control:** Simple text-based configuration allows for precise inclusion or exclusion of specific build options.
-* **Smart Failover:** The system automatically switches download sources if a fetch attempt fails.
-* **Auto-Signing:** All APKs are signed with a consistent public keystore, making them ready to install immediately.
-* **Clean Release Cycle:** Previous releases are replaced rather than archived, preventing clutter and making it easy for external managers (like Orion) to track updates.
+> ⚠️ These APKs are signed with this repo's public keystore (`keystore/public.jks`,
+> password `public`). They will **not** update stock installs — uninstall the
+> stock app first. GmsCore/MicroG is required for patched YouTube/YouTube Music
+> to sign in.
 
 ---
 
-## 🛠️ Repository Structure
+## 📱 Supported apps (24)
+
+Curated in [`patch-config.json`](patch-config.json). Architecture matrix in
+[`arch-config.json`](arch-config.json) (apps not listed there build `universal`).
+
+| App | Patch source | Architectures |
+|---|---|---|
+| TikTok | `hushfeed` (SysAdminDoc) | universal |
+| YouTube | `morphe` | universal |
+| YouTube Music | `morphe` | arm64-v8a, armeabi-v7a |
+| Reddit | `morphe` | universal |
+| Instagram | `hushgram` (SysAdminDoc) | arm64-v8a, armeabi-v7a |
+| Pinterest | `hushpinterest` (SysAdminDoc) | universal |
+| SoundCloud | `2kshoka` | universal |
+| Facebook | `hushfacebook` (SysAdminDoc) | arm64-v8a, armeabi-v7a |
+| Messenger | `hushmessenger` (SysAdminDoc) | arm64-v8a, armeabi-v7a |
+| Pixiv | `piracola` | universal |
+| Proton VPN | `hxreborn` | universal |
+| Threads | `hushthreads` (SysAdminDoc) | arm64-v8a |
+| Telegram | `rahul9999xda` | universal |
+| Document Scanner | `paresh` | universal |
+| Windscribe | `rushiranpise-dev` | universal |
+| X (Twitter) | `piko-dev` | universal |
+| AdGuard | `rushiranpise-dev` | universal |
+| Proton Mail | `hxreborn` | universal |
+| Proton Pass | `hxreborn` | universal |
+| NetMonster | `toidicakhia` | universal |
+| Speedtest | `rushiranpise-dev` | universal |
+| Truecaller | `heval` | universal |
+| Brave Browser | `dh6k` | universal |
+| ES File Explorer | `rushiranpise-dev` | universal |
+
+Per-app patch inclusions/exclusions live in `patches/<app>-<source>.txt`
+(`+` force-include, `-` exclude; missing file = bundle defaults).
+
+---
+
+## ✨ Key features
+
+* **Fully automated, single job.** One GitHub Actions job
+  ([`.github/workflows/patch.yml`](.github/workflows/patch.yml)) runs the
+  incremental planner, builds only what changed, and publishes to GitHub
+  Releases. Trigger it manually from the Actions tab — there is no schedule;
+  use `force_full_rebuild` to rebuild everything, or `app_name`/`source`/
+  `arch`/`version` for a one-off manual build.
+* **Multi-source downloads.** APKMirror → APKPure → Aptoide → Uptodown →
+  APKCombo/APKFab/androidapksbox, with automatic failover. Uptodown resolves
+  through its mobile API (not behind the Turnstile challenge); APKMirror
+  challenges fall back to FlareSolverr. See
+  [Uptodown downloads](#uptodown-downloads-mobile-api).
+* **Patch-compatible versions only.** The builder asks the patch CLI which app
+  versions it supports and downloads those — never the store's latest blindly
+  (that ships silently unpatched). If mirrors only offer a different
+  `versionCode` build than the patches declare, the build fails loudly with
+  the reason instead of producing a 0-patch APK.
+* **ABI policy.** `universal → arm64-v8a → armeabi-v7a` preference order with
+  fallback; wrong-ABI downloads are rejected, never shipped mislabelled.
+  Split bundles (`.apkm`/`.xapk`/`.apks`) are merged with APKEditor before
+  patching.
+* **Play Store update protection.** TikTok / X builds get
+  `android:versionCode = 2147483647` so Play doesn't offer stock updates over
+  them ([details](#play-store-update-protection)).
+* **Incremental releases.** [`scripts/check_app_updates.py`](scripts/check_app_updates.py)
+  rebuilds an app only when its patch source changed, the patches declared a
+  newer supported version, or (for version-agnostic bundles) the store shipped
+  a newer app. Superseded APKs are pruned from the release on publish.
+* **Local builds.** `scripts/build_all_local.sh` builds everything locally
+  into `release-apks/` with per-build records for manifest regeneration.
+
+---
+
+## 🗂 Repository structure
 
 ```text
 Morphe-AutoBuilds/
-├── .github/workflows/      # GitHub Actions automation
-│   ├── patch.yml           # Daily automated builds (06:00 UTC)
-├── apps/                   # APK source configurations
-│   ├── apkmirror/          # APKMirror definitions
-│   ├── apkpure/            # APKPure definitions
-│   └── uptodown/           # UptoDown definitions
-├── patches/                # Build option rules
-├── sources/                # Morphe tool source definitions
-├── src/                    # Core Python build logic
-├── arch-config.json        # Architecture build matrix
-├── patch-config.json       # App build configuration
-└── requirements.txt        # Project dependencies
-
+├── .github/workflows/
+│   └── patch.yml            # Single-job build + GitHub release publish
+├── apps/                    # Per-app download configs per mirror
+│   ├── apkmirror/  apkpure/  uptodown/  aptoide/  apkcombo/  apkfab/  androidapksbox/
+├── patches/                 # Per-app patch include/exclude rules (<app>-<source>.txt)
+├── sources/                 # Patch-bundle sources (GitHub/GitLab/Codeberg releases)
+├── src/                     # Build engine (downloader, mirrors, patcher, signing)
+│   ├── __main__.py          # Build loop: download → merge → patch → strip → sign
+│   ├── downloader.py        # Version/ABI selection policy, tool downloads
+│   ├── utils.py             # versionCode parsing, zipalign, APK repair
+│   └── play_updates.py      # Play Store update protection
+├── scripts/
+│   ├── check_app_updates.py # Incremental planner + manifest
+│   ├── github_publish_release.py
+│   ├── cleanup_old_apks.py  # Prune superseded versions from the release
+│   ├── merge_manifest.py / record_build.py
+│   └── build_all_local.sh   # Full local rebuild
+├── keystore/public.jks      # Signing keystore (public, password: public)
+├── arch-config.json         # Per-app architecture matrix
+├── patch-config.json        # Curated app list (app_name + source)
+└── requirements.txt
 ```
+
+Tests live in [`tests/`](tests/) — offline regression suites for the planner,
+versionCode handling, ABI fallback, Uptodown API, and Play-update protection:
+`python -m pytest tests/ -q` (65 tests).
 
 ---
 
-## ⚙️ Configuration Guide
+## ⚙️ Configuration
 
-This builder is highly configurable. You can adjust the following files to customize the build output.
+### 1. App selection — `patch-config.json`
 
-### 1. App Selection (`patch-config.json`)
+```json
+{ "patch_list": [ { "app_name": "youtube", "source": "morphe" } ] }
+```
 
-Define which applications the pipeline should attempt to build.
+### 2. Architecture matrix — `arch-config.json`
+
+Only apps needing split builds are listed; everything else builds `universal`.
+
+```json
+[ { "app_name": "youtube-music", "source": "morphe", "arches": ["arm64-v8a", "armeabi-v7a"] } ]
+```
+
+### 3. Download configs — `apps/<mirror>/<app>.json`
 
 ```json
 {
-  "patch_list": [
-    { "app_name": "youtube", "source": "morphe" },
-    { "app_name": "youtube-music", "source": "morphe" },
-    { "app_name": "X", "source": "crimera" }
-  ]
+  "org": "google-inc", "name": "youtube", "type": "APK",
+  "arch": "universal", "dpi": "nodpi",
+  "package": "com.google.android.youtube", "version": ""
 }
-
 ```
 
-### 2. Architecture Matrix (`arch-config.json`)
+* `"version": ""` = track latest patch-compatible version. A pinned version
+  (e.g. `"21.35.448"`) builds exactly that; keep pins in sync across mirrors.
+* Optional fork extensions: `"variant_require"` / `"variant_exclude"` /
+  `"version_code"` (APKMirror), `"disabled": true` (skip a mirror for an app).
 
-Specify which CPU architectures to target for each application.
+### 4. Patch selections — `patches/<app>-<source>.txt`
 
-```json
-[
-  {
-    "app_name": "youtube",
-    "source": "morphe",
-    "arches": ["arm64-v8a", "armeabi-v7a", "universal"]
-  },
-  {
-    "app_name": "youtube-music",
-    "source": "morphe",
-    "arches": ["arm64-v8a", "armeabi-v7a"]
-  }
-]
-
+```text
++ Hide ads
+- Custom branding
 ```
 
-### 3. Source Definitions
+Lines starting with `#` are comments. Inline options pass through:
+`+ Patch name {key=value}` → `-e "Patch name" -Okey=value`.
 
-Located in the `apps/` directory. Example for `apps/apkmirror/youtube.json`:
+### 5. Patch-bundle sources — `sources/<source>.json`
 
-```json
-{
-  "org": "google-inc",
-  "name": "youtube",
-  "type": "APK",
-  "arch": "universal",
-  "dpi": "nodpi",
-  "package": "com.google.android.youtube",
-  "version": ""
-}
-
-```
+Each source lists the patch bundle (`.mpp`) and the CLI jar to fetch from its
+latest (or pinned `dev`) release on GitHub/GitLab/Codeberg.
 
 ### Update detection
 
-`scripts/check_app_updates.py` rebuilds an app when any of these is true:
+`scripts/check_app_updates.py` rebuilds an app when:
 
-* **The patch source published something new** — the source signature combines
-  the release tag/date/assets (and, for GitHub, the default-branch commit SHA),
-  so new releases, re-uploaded assets and plain commits all trigger a rebuild.
-* **The patches declare support for a newer app version** — when a patch source
-  publishes a machine-readable patches list, its highest non-experimental target
-  is compared with the version that was actually built.
-* **The patches are version-agnostic and the app itself was updated** — the
-  builder records `version_agnostic: true` in the build records when it used the
-  store's newest version (because the CLI declared no specific versions). Only
-  those entries are compared against the store's latest version, so apps whose
-  patches target specific versions never rebuild on every store bump.
+1. **the patch source changed** — signature over release tag/date/assets
+   (the CLI jar itself is excluded: it ships several releases a day; set
+   `TOOL_SIGNATURE=minor|exact` to track it), or
+2. **the patches declare a newer supported app version**, or
+3. **the bundle is version-agnostic and the store released a newer app**
+   (only for entries recorded `version_agnostic: true`).
 
-Apps with a pinned `version` in their app config are never rebuilt by store
-changes. The version-agnostic flag is written by the first build after this
-change and carried forward in `manifest.json` from then on.
-
-The patching CLI (`morphe-cli` / `revanced-cli`) is **not** part of an app's
-signature: it is re-downloaded on every build anyway, and it publishes several
-releases a day, so tracking it rebuilt the whole catalog daily while patches and
-app versions were unchanged. Set `TOOL_SIGNATURE=minor` to rebuild once per CLI
-major.minor, or `TOOL_SIGNATURE=exact` for the old behaviour.
-
-### Build identity (versionCode)
-
-Mirrors publish several uploads under one version *name*. The patch CLI prints
-the exact builds it supports (`… [versionCodes: ARM64_V8A=385811006] …`); a
-download whose `versionCode` differs is rejected with a logged reason and the
-next source is tried, instead of patching it and silently applying 0 patches.
-APKPure entries are filtered by their reported build *before* downloading.
-`src/utils.py:read_version_code` reads the manifest from a standalone APK or
-from the base APK inside an XAPK/APKM bundle.
-
-### GitLab release updates
-
-[`scripts/gitlab_publish_release.py`](scripts/gitlab_publish_release.py) updates
-the GitLab `latest` release incrementally:
-
-* the `latest` tag is **never moved or deleted** during a publish — in GitLab
-  that deletes the release and every asset link on it;
-* only the rebuilt APKs' links are added or replaced; other apps stay untouched;
-* links lost by an earlier failed run are repaired from the package registry;
-* superseded versions of the *same* app/architecture/patch build are pruned, and
-  duplicate package-registry entries are collapsed;
-* the post-publish check fails if any registry APK has no release link or if the
-  manifest references an APK that no longer exists.
-
-### Uptodown downloads (mobile API)
-
-Uptodown moved its website download flow behind Cloudflare Turnstile in
-mid/late 2026. Direct `curl`/`wget` requests, and therefore shared
-GitHub-hosted runner IPs, are treated as high risk and cannot pass that
-challenge. The pipeline therefore resolves Uptodown downloads through the same
-anonymous API the official Android app uses, as
-[Obtainium](https://github.com/ImranR98/Obtainium) does:
-
-1. `POST https://www.uptodown.app/eapi/auth/token` with a signed anonymous
-   identifier (`HMAC-SHA256` over a unix timestamp) returns a short-lived
-   bearer token.
-2. `GET /eapi/apps/<app code>/file/<file id>/downloadUrl` resolves a catalog
-   file id to a signed `dw.uptodown.com` URL that serves the APK/XAPK directly.
-
-The catalog HTML is still used to discover the app code, versions, and file
-ids; the HTML download-button flow and FlareSolverr remain only as fallbacks.
-Implementation: [`src/uptodown_api.py`](src/uptodown_api.py), wired into
-[`src/uptodown.py`](src/uptodown.py).
-
-The anonymous client credentials can rotate, so they are overridable without a
-code change (set them as repository variables or step `env`):
-
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `UPTODOWN_API_CLIENT_VERSION` | Android client version sent as `Identificador-Version` | `739` |
-| `UPTODOWN_API_HMAC_KEY` | Anonymous client signing key | built-in |
-| `UPTODOWN_API_USER_AGENT` | Android `Dalvik` user agent | built-in |
-| `UPTODOWN_API_HOST` | API host | `https://www.uptodown.app` |
-
-Offline regression: `python tests/test_uptodown_api.py`.
-
-### Play Store update protection
-
-TikTok, Twitter and X builds set `android:versionCode` to `2147483647` before
-alignment and signing, matching Morphe's **Disable Play Store updates** patch.
-Package IDs, `versionName`, patch selection and the existing signing key stay
-unchanged. This prevents ordinary higher-version Play Store update offers; it
-is not a root-level detach and does not erase Play Store's cached listings.
-
-Future protected builds can replace protected installs at the same version code.
-Returning to a stock/lower-version-code build requires uninstalling first (with
-potential data loss). Orion's current update detection compares `versionName`,
-so the fixed code does not hide newer Orion versions. When first deploying this
-change, force a full rebuild so the incremental release does not carry over old
-APKs.
-
-Requires Android SDK `zipalign` with 16 KB page-alignment support alongside
-`apksigner`. Run the offline regression check with
-`python tests/test_play_updates.py`.
-
-### 4. Build Options
-
-Located in `patches/`. Example for `patches/youtube-morphe.txt`. Use `+` to force include and `-` to exclude.
-
-```text
-# Essential options
-+ microg-support
-+ premium-heading
-+ hide-infocard-suggestions
-
-# Exclusions
-- custom-branding
-- amoled
-
-```
+Pinned-version apps never rebuild from store bumps alone.
 
 ### ABI selection policy
 
-Every app is built along one preference order:
+Preference order `universal → arm64-v8a → armeabi-v7a`
+(`src/downloader.py: ARCH_PRIORITY`/`fallback_arches`, build loop in
+`src/__main__.py`). Explicit `arch-config.json` entries are honoured first;
+a `universal` request for an ABI-split app (e.g. Facebook) builds the
+configured ABIs instead of shipping a mislabelled APK. When a mirror
+publishes several builds per version, the patch-declared `versionCode`
+wins. Offline regression: `python tests/test_arch_fallback.py`.
 
-```text
-universal -> arm64-v8a -> armeabi-v7a
-```
+### Uptodown downloads (mobile API)
 
-* A **universal** APK installs on every device, so it is attempted first.
-* If no source can produce it (for example when the only download for a version
-  is a 32-bit split), the build is retried as **arm64-v8a**, and only if that
-  also fails as **armeabi-v7a**. The pipeline never silently ships a lower-ABI
-  build under the `universal` name.
-* Explicit entries in [`arch-config.json`](arch-config.json) are still honoured:
-  an app listed for `arm64-v8a` and `armeabi-v7a` produces both, and each target
-  falls back down the same order if it cannot be built.
-* When a mirror publishes several builds for the same ABI, the newest Android
-  baseline wins (Facebook, for example, ships separate Android 9+ and Android
-  11+ arm64 bundles, and its patches only work on the newer one).
-* If the patch CLI declares `versionCodes:` for the app, the mirror upload with
-  that exact versionCode is preferred over other uploads of the same version
-  string (mirrors often publish several builds for one version).
+Uptodown's website flow sits behind Cloudflare Turnstile, which shared CI IPs
+cannot pass. Downloads resolve through the same anonymous API the official
+app uses (as Obtainium does): `POST /eapi/auth/token` (HMAC-signed) →
+`GET /eapi/apps/<code>/file/<id>/downloadUrl`. Implementation:
+[`src/uptodown_api.py`](src/uptodown_api.py). Credentials are overridable via
+`UPTODOWN_API_CLIENT_VERSION`, `UPTODOWN_API_HMAC_KEY`,
+`UPTODOWN_API_USER_AGENT`, `UPTODOWN_API_HOST`. Regression:
+`python tests/test_uptodown_api.py`.
 
-The order lives in [`src/downloader.py`](src/downloader.py) (`ARCH_PRIORITY`,
-`fallback_arches`) and is applied by the build loop in
-[`src/__main__.py`](src/__main__.py). Offline regression:
-`python tests/test_arch_fallback.py`.
+### Play Store update protection
 
-If a patch bundle reports **no compatible versions** for an app, the build now
-stops immediately with an explicit error instead of downloading the store's
-latest APK and refusing to sign an unpatched result — that usually means the
-app's patch source dropped support (or was never updated) for that package.
+TikTok, Twitter and X builds set `android:versionCode` to `2147483647`
+before alignment/signing, matching Morphe's **Disable Play Store updates**
+patch. Package id, `versionName`, patch selection and signing key are
+unchanged. It stops ordinary higher-version Play offers; it is not a
+root-level detach. Returning to a stock/lower-versionCode build requires
+uninstalling first. Requires a `zipalign` build with 16 KB page support
+(`-P 16`) beside `apksigner`; older tools fall back to `-p`. Regression:
+`python tests/test_play_updates.py`.
+
+### Version identity (versionCode)
+
+Mirrors publish several uploads under one version *name*. The patch CLI
+declares exact builds (`[versionCodes: ARM64_V8A=…]`); downloads whose
+`versionCode` differs are rejected with a logged reason and the next source
+is tried. `src/utils.py:read_version_code` reads standalone APKs and the base
+APK inside bundles. Regression: `python tests/test_version_code.py`.
 
 ---
 
-## 🚀 Local Build Instructions
-
-If you prefer to build the APKs on your own machine, follow these steps.
+## 🚀 Local builds
 
 ### Prerequisites
 
-* Python 3.11 or higher
-* Java Runtime Environment (JRE)
+* Python 3.11+
+* Java runtime (JRE 21)
+* Android SDK build-tools (`apksigner`, `zipalign`) on `PATH`
+  (16 KB-page `zipalign` preferred; older `-p` fallback included)
 * `zip` utility
-* `apksigner` (part of Android SDK Build-Tools)
 
-### Installation & Execution
+### Single app
 
-1. **Clone the repository:**
 ```bash
-git clone https://github.com/RookieEnough/morphe-AutoBuilds.git
-cd Morphe-AutoBuilds
-
-```
-
-
-2. **Install dependencies:**
-```bash
-pip install -r requirements.txt
-pip install requests beautifulsoup4
-
-```
-
-
-3. **Run the build:**
-You can build for a specific app and source.
-```bash
-export APP_NAME="youtube"
-export SOURCE="morphe"
+venv/bin/pip install -r requirements.txt   # or: source venv/bin/activate
+export APP_NAME=youtube SOURCE=morphe        # ARCH=arm64-v8a|armeabi-v7a|universal (optional)
 python -m src
-
 ```
 
+Output: `<app>-<arch>-<bundle>-v<version>.apk` in the repo root, signed with
+`keystore/public.jks`.
 
-4. **Target specific architecture (Optional):**
+### Full local rebuild + publish
+
 ```bash
-export APP_NAME="youtube"
-export SOURCE="morphe"
-export ARCH="arm64-v8a"  # Options: arm64-v8a, armeabi-v7a, universal
-python -m src
-
+bash scripts/build_all_local.sh    # builds every configured app → release-apks/
+# then publish to the GitHub latest release:
+GH_REPO=toidicakhia/Morphe-AutoBuilds GH_TOKEN=$(gh auth token) GITHUB_REPOSITORY=toidicakhia/Morphe-AutoBuilds \
+  python scripts/merge_manifest.py # (if new_manifest.json present)
+GH_REPO=toidicakhia/Morphe-AutoBuilds GH_TOKEN=$(gh auth token) GITHUB_REPOSITORY=toidicakhia/Morphe-AutoBuilds \
+  python scripts/github_publish_release.py --apks-dir release-apks
 ```
 
+> ⚠️ `gh` resolves the default repo from the `upstream` remote in some
+> checkouts. Always pin `GH_REPO=toidicakhia/Morphe-AutoBuilds` when
+> publishing so assets go to this fork, not upstream.
 
+### GitHub Actions
+
+`.github/workflows/patch.yml` ("Build") is **manual-dispatch only**:
+
+* leave `app_name` empty for the auto (incremental planner) build;
+  tick `force_full_rebuild` to rebuild everything;
+* set `app_name` + `source` (+ optional `version`/`architecture`) for a
+  manual single build, optionally replacing the APK in the `latest` release.
 
 ---
 
-## 🔄 GitHub Actions Workflows
+## 🔀 Fork notes
 
-### Daily Automated Build (`patch.yml`)
+This is a curated fork of [RookieEnough/Morphe-AutoBuilds](https://github.com/RookieEnough/Morphe-AutoBuilds).
+It keeps a deliberately small app list (24 apps), the SysAdminDoc `Hush*`
+patch sources for Meta apps, `variant_require` mirror pinning, safe input
+filenames for colon-containing APK names, Instagram stored native libs, and
+the single-job GitHub workflow (no GitLab publishing). Upstream engine fixes
+(versionCode-aware downloads, ABI fallback, Uptodown mobile API) are merged
+in regularly:
 
-* **Schedule:** Runs daily at 06:00 UTC.
-* **Function:** Iterates through all configured apps and architectures.
-* **Output:** Refreshed build outputs for the configured apps.
-
-
-## 🤝 Contributing
-
-Contributions to improve the toolchain or add support for new apps are welcome.
-
-1. **Fork** the repository.
-2. **Create** a feature branch (`git checkout -b feature/new-app`).
-3. **Test** your changes locally using the Python scripts.
-4. **Commit** your changes (`git commit -m "Add support for new-app"`).
-5. **Push** to the branch (`git push origin feature/new-app`).
-6. **Open** a Pull Request.
+```bash
+git fetch upstream
+git merge upstream/main   # resolve, keeping this fork's app list + workflow
+```
 
 ---
 
-## ⚠️ Disclaimer & Legal
+## ⚠️ Disclaimer & legal
 
-> **Important:** This repository is a build-automation toolkit. It contains **no APK files, no binaries, and no copyrighted media** of any kind. Nothing here is a downloadable app.
-
-* **No binaries hosted:** All build outputs are produced locally or in CI and are never committed to this repository.
-* **Educational purpose:** The workflows and scripts are provided for educational and research purposes, to demonstrate automated Android build pipelines.
-* **Affiliation:** This project is **not** affiliated with the Morphe Team or with any app publisher whose software it can process.
-* **Your responsibility:** You are responsible for complying with the licenses and terms of service of the apps and build sources you choose to use. Do not redistribute builds in ways that violate those terms.
-* **Use at your own risk:** Builds are generated automatically from third-party sources and may contain experimental features.
-* **GmsCore:** Morphe's MicroG-RE is required for these non-root apps to function correctly.
+This repository is build automation only: it contains **no APKs, binaries, or
+copyrighted media**. Builds are produced locally/in CI from third-party
+sources for personal, educational use. Not affiliated with the Morphe team or
+any app publisher. You are responsible for complying with the licences/ToS of
+the apps and patch sources you use. Use at your own risk; experimental
+features may break in app updates.
 
 ---
 
 <div align="center">
 
-**If you found this project helpful, please consider giving it a ⭐ Star.**  
-<br>
-**Made with 💜 by RookieZ**
+**Built APKs: [toidicakhia/Morphe-AutoBuilds → latest release](https://github.com/toidicakhia/Morphe-AutoBuilds/releases/tag/latest)**
 
+</div>

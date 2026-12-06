@@ -1,9 +1,9 @@
 {
-    "org": "redditinc",
-    "name": "reddit",
-    "type": "", 
-    "arch": "",
-    "dpi": "",
-    "package" : "com.reddit.frontpage",
-    "version" : "2026.44.0"
+  "org": "redditinc",
+  "name": "reddit",
+  "type": "",
+  "arch": "",
+  "dpi": "",
+  "package": "com.reddit.frontpage",
+  "version": "2026.40.0"
 }

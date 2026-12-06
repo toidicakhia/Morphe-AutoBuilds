@@ -288,7 +288,10 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
         # Mirror filenames can contain ':' (e.g. "Proton+Mail:+Encrypted+Email.apk").
         # The patcher treats such a path as a URI scheme on Linux and then
         # reports "the app being patched is not signed". Give it a plain name.
-        safe = Path(f"{app_name}-{arch}-input.apk")
+        # Keep the original suffix: bundles (.apkm/.xapk/.apks) renamed to
+        # .apk would skip the APKEditor merge below and crash the patcher
+        # with a null manifest.
+        safe = Path(f"{app_name}-{arch}-input{apk_path.suffix.lower()}")
         if apk_path.name == safe.name:
             return apk_path
         safe.unlink(missing_ok=True)
@@ -350,48 +353,52 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             version = ver
 
         # --- Normalize/merge input into .apk when needed ---
-        if input_apk.suffix != ".apk":
-            # Check if it is a split bundle (contains multiple .apk files or is .apkm/.xapk/.apks)
-            is_bundle = False
+        # Detect bundles by content, not just suffix: a *.apk-named file can
+        # still be a bundle (no root AndroidManifest.xml, nested split APKs).
+        is_bundle = False
+        try:
+            import zipfile
+            if zipfile.is_zipfile(input_apk):
+                with zipfile.ZipFile(input_apk, "r") as z:
+                    namelist = z.namelist()
+                    has_split_apks = any(n.lower().endswith(".apk") for n in namelist)
+                    is_bundle = (
+                        has_split_apks
+                        or input_apk.suffix.lower() in [".apkm", ".xapk", ".apks", ".zip"]
+                        or "AndroidManifest.xml" not in namelist
+                    )
+        except Exception as e:
+            logging.debug(f"Zip inspection failed for {input_apk}: {e}")
+
+        if is_bundle:
+            logging.info(f"Input file is a bundle ({input_apk.name}), using APKEditor to merge")
+            apk_editor = downloader.download_apkeditor()
+            merged_apk = input_apk.with_suffix(".apk")
+            merged_apk.unlink(missing_ok=True)
+
             try:
-                import zipfile
-                if zipfile.is_zipfile(input_apk):
-                    with zipfile.ZipFile(input_apk, "r") as z:
-                        namelist = z.namelist()
-                        has_split_apks = any(n.endswith(".apk") for n in namelist)
-                        is_bundle = has_split_apks or input_apk.suffix.lower() in [".apkm", ".xapk", ".apks", ".zip"]
+                utils.run_process([
+                    "java", "-jar", str(apk_editor), "m",
+                    "-f",
+                    "-i", str(input_apk),
+                    "-o", str(merged_apk)
+                ], silent=True, check=True)
+                if not merged_apk.exists() or merged_apk.stat().st_size == 0:
+                    raise RuntimeError("APKEditor produced no output")
+                input_apk.unlink(missing_ok=True)
+                input_apk = merged_apk
             except Exception as e:
-                logging.debug(f"Zip inspection failed for {input_apk}: {e}")
-
-            target_apk = input_apk.with_name(f"{input_apk.stem}.apk" if not input_apk.name.endswith(".apk") else input_apk.name)
-
-            if is_bundle:
-                logging.info(f"Input file is a bundle ({input_apk.name}), using APKEditor to merge")
-                apk_editor = downloader.download_apkeditor()
-                merged_apk = input_apk.with_suffix(".apk")
-                merged_apk.unlink(missing_ok=True)
-
-                try:
-                    utils.run_process([
-                        "java", "-jar", str(apk_editor), "m",
-                        "-f",
-                        "-i", str(input_apk),
-                        "-o", str(merged_apk)
-                    ], silent=True, check=True)
-                    input_apk.unlink(missing_ok=True)
-                    input_apk = merged_apk
-                except Exception as e:
-                    logging.warning(f"APKEditor merge failed ({e}); checking if file can be used as standalone APK")
-                    if input_apk.exists():
-                        target_apk.unlink(missing_ok=True)
-                        os.replace(input_apk, target_apk)
-                        input_apk = target_apk
-            else:
-                logging.info(f"Normalizing standalone APK filename to {target_apk.name}")
-                if input_apk != target_apk:
-                    target_apk.unlink(missing_ok=True)
-                    os.replace(input_apk, target_apk)
-                    input_apk = target_apk
+                # Never feed a raw bundle to the patcher: it has no root
+                # manifest and crashes with a NullPointerException. Fail this
+                # version so the next candidate / source is tried.
+                logging.error(
+                    f"APKEditor merge failed for {input_apk.name} ({e}); "
+                    f"refusing to patch a raw bundle"
+                )
+                input_apk.unlink(missing_ok=True)
+                if attempt_idx < len(versions_to_try) - 1:
+                    continue
+                raise RuntimeError(f"APKEditor merge failed for {app_name} v{version}") from e
 
             if not input_apk.exists():
                 logging.error("Processed APK file not found")
@@ -555,18 +562,27 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             need_align = True
 
         if need_align:
-            zipalign = shutil.which("zipalign")
+            # Prefer the SDK zipalign beside apksigner (it knows -P 16); fall
+            # back to the PATH one, then to 4 KB -p on very old build-tools.
+            zipalign = None
+            for cand in (
+                Path(apksigner).with_name("zipalign"),
+                Path(apksigner).with_name("zipalign.exe"),
+            ):
+                if cand.exists():
+                    zipalign = str(cand)
+                    break
             if not zipalign:
-                for cand in (
-                    Path(apksigner).with_name("zipalign"),
-                    Path(apksigner).with_name("zipalign.exe"),
-                ):
-                    if cand.exists():
-                        zipalign = str(cand)
-                        break
+                zipalign = shutil.which("zipalign")
             if zipalign:
                 aligned_apk = output_apk.with_suffix(".aligned.apk")
-                utils.run_process([zipalign, "-f", "-P", "16", "4", str(output_apk), str(aligned_apk)])
+                try:
+                    utils.run_process([zipalign, "-f", "-P", "16", "4", str(output_apk), str(aligned_apk)])
+                    utils.run_process([zipalign, "-c", "-P", "16", "4", str(aligned_apk)])
+                except Exception:
+                    aligned_apk.unlink(missing_ok=True)
+                    utils.run_process([zipalign, "-f", "-p", "4", str(output_apk), str(aligned_apk)])
+                    utils.run_process([zipalign, "-c", "-p", "4", str(aligned_apk)])
                 aligned_apk.replace(output_apk)
             elif app_name in ("tiktok", "twitter", "x-new"):
                 raise RuntimeError("zipalign not found")
