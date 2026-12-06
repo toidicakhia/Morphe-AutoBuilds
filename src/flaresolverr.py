@@ -126,6 +126,12 @@ def get_with_bypass(url: str, session=None, headers: dict | None = None,
     Returns:
         Response-like object, or None on complete failure.
     """
+    # A bare-bones session often has no User-Agent, which some sites
+    # (APKMirror) answer with a challenge even for clean IPs. Send a
+    # browser UA by default so the direct request can succeed.
+    if headers is None:
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+
     # Try normal request first
     if session is not None:
         try:

@@ -739,8 +739,14 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
         c_vc = config.get('version_code')
         if c_vc and str(c_vc) not in row_text:
             return False
-        
+
         t_arch = (target_arch or 'universal').lower()
+        # Per-ABI build pin (Messenger): only the listed builds are
+        # patch-supported; reject every other upload of this version.
+        by_arch = config.get('version_code_by_arch') or {}
+        want_vc = by_arch.get(t_arch) if isinstance(by_arch, dict) else None
+        if want_vc and str(want_vc) not in row_text:
+            return False
         if t_arch in ['universal', 'noarch']:
             if not any(a in r for a in ['universal', 'noarch', 'arm64-v8a', 'armeabi-v7a', 'arm64', 'arm']):
                 return False
@@ -830,6 +836,17 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
         # stripped of variant/build suffixes further up, which would miss the
         # declared versionCode table.
         preferred = utils.preferred_version_code(target_arch, original_version)
+        # Patch bundles that declare no versionCodes (e.g. HushMessenger)
+        # still pin exact accepted builds via the app config.
+        by_arch = config.get('version_code_by_arch') or {}
+        t_arch2 = (target_arch or 'universal').lower()
+        if isinstance(by_arch, dict) and by_arch.get(t_arch2):
+            try:
+                pinned = int(by_arch[t_arch2])
+            except (TypeError, ValueError):
+                pinned = None
+            if pinned and pinned in codes:
+                return -10**12
         if preferred and preferred in codes:
             return -10**12
         return -(max(codes) if codes else 0)
