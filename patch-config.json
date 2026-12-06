@@ -26,7 +26,7 @@
     },
     {
       "app_name": "soundcloud",
-      "source": "v4n1x"
+      "source": "2kshoka"
     },
     {
       "app_name": "facebook",
@@ -38,7 +38,7 @@
     },
     {
       "app_name": "pixiv",
-      "source": "fripe070"
+      "source": "piracola"
     },
     {
       "app_name": "proton-vpn",
@@ -50,7 +50,7 @@
     },
     {
       "app_name": "telegram",
-      "source": "hushtelegram"
+      "source": "rahul9999xda"
     },
     {
       "app_name": "documentscanner",
@@ -62,7 +62,7 @@
     },
     {
       "app_name": "x-new",
-      "source": "piko-newx"
+      "source": "piko-dev"
     },
     {
       "app_name": "adguard",
@@ -74,10 +74,6 @@
     },
     {
       "app_name": "proton-pass",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "proton-vpn",
       "source": "hxreborn"
     },
     {
@@ -94,7 +90,7 @@
     },
     {
       "app_name": "truecaller",
-      "source": "paresh"
+      "source": "heval"
     },
     {
       "app_name": "brave-browser",
