@@ -1,9 +1,9 @@
-# The Linux CI runner's Morphe patcher cannot read this APK's signing block
-# (identical APK + CLI + bundle patch successfully on Windows), so every patch
-# depending on SpoofSignaturePatch aborts. Keep only the resource-only patch
-# that has no signature dependency, so the build still produces an APK.
-+ Override certificate pinning
-
+# hxreborn/morphe-patches v1.97.0 (audited 2026-12-06): "Override certificate
+# pinning" no longer targets Proton Mail (dropped from the bundle), and every
+# remaining Proton Mail patch depends on SpoofSignaturePatch, which aborts on
+# CI when the input APK's signing block is unreadable. No signature-free patch
+# remains, so exclude the signature-dependent set and let the app build with
+# its defaults, matching the previous signature-free behaviour.
 - Hide layout components
 - Hide upgrade promotions
 - M3E loading indicator
