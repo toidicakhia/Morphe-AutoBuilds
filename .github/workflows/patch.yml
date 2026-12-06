@@ -65,6 +65,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.x"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Restore Tool Cache
+        uses: actions/cache@v4
+        with:
+          path: tools/
+          key: morphe-tools-${{ hashFiles('patch-config.json', 'arch-config.json', 'sources/*.json') }}
+          restore-keys: |
+            morphe-tools-
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -246,6 +256,17 @@ jobs:
 
           final_count=$(find release-apks -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l)
           echo "Published $final_count APK(s) plus manifest to the GitHub 'latest' release."
+
+      - name: Stage Tools for Cache
+        if: ${{ !cancelled() }}
+        run: |
+          # actions/cache saves at job end from tools/; builds download tool
+          # jars/bundles into the workspace root, so copy them in now.
+          mkdir -p tools
+          for f in morphe-desktop-*.jar APKEditor-*.jar revanced-cli-*.jar patches-*.mpp patches-*.jar app-release-unsigned.apk; do
+            [ -e "$f" ] && cp -n "$f" tools/ 2>/dev/null || true
+          done
+          ls -la tools/ 2>/dev/null || true
 
       - name: Cleanup Old Workflow Runs
         if: always()

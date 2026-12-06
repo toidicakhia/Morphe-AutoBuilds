@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 from src import (
     utils,
     apkpure,
@@ -100,6 +101,16 @@ def get_rejected_abis() -> set[str]:
     return set(_rejected_abis)
 
 def download_resource(url: str, name: str = None) -> Path:
+    # Reuse a previously cached tool file (actions/cache restores tools/ into
+    # the workspace in CI). Asset names are versioned (e.g. patches-1.13.0.mpp),
+    # so a same-named file is the exact same download.
+    if not name:
+        cached_name = Path(urlparse(url).path).name
+        if cached_name:
+            cached = Path("tools") / cached_name
+            if cached.exists() and cached.stat().st_size > 0:
+                logging.info(f"Reusing cached tool file: {cached}")
+                return cached
     last_error = None
     for attempt in range(2):
         filepath = Path(name) if name else None
