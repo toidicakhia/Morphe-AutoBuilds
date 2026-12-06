@@ -6,9 +6,12 @@ Strategy:
 1. Read patch-config.json + arch-config.json -> full expected matrix.
 2. Fetch existing 'latest' release manifest (manifest.json asset, if present).
 3. For each (app, source, arch):
-   - Determine current configured app version (from apps/<platform>/<app>.json).
    - Determine current patch-source signature (latest GitHub release tag(s) of
      repos listed in sources/<source>.json).
+   - Patches-only policy: rebuild ONLY when the patch signature changed
+     (a new patches bundle exists), or structurally (new entry / no APK
+     recorded / legacy manifest missing built_version). App-version changes
+     alone never trigger a rebuild. FORCE_FULL_REBUILD overrides.
    - Compare to manifest.json -> if changed OR APK missing -> needs build.
 4. Output:
    - GitHub Actions outputs: build_matrix (JSON), has_updates, total/update counts.
@@ -992,60 +995,17 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
         if not old:
             reasons.append("new-entry")
         else:
-            if old.get("config_version", "") != cur_app_ver:
-                reasons.append(f"app-version: {old.get('config_version','')!r}->{cur_app_ver!r}")
+            # Patches-only policy: rebuild ONLY when a new patches bundle
+            # exists for this source (source-signature change). App-version
+            # signals (config_version pin edits, recommended-target bumps,
+            # store-latest bumps) are intentionally NOT rebuild triggers --
+            # a patch release bumps the signature anyway when it adds support
+            # for a newer app version. FORCE_FULL / new-entry / no-apk /
+            # legacy-manifest below remain as structural rebuild cases.
             if old.get("source_sig", "") != cur_src_sig:
                 reasons.append("patch-source-updated")
             if not old.get("built_version", ""):
                 reasons.append("legacy-manifest-missing-built-version")
-            # New app version detection for apps pinned to "latest" (no pinned
-            # config version). When config_version is empty, the config_version
-            # compare above can never fire.
-            #
-            # We ONLY flag a rebuild when the patches-list asset provides a
-            # concrete recommended version that is strictly newer than what was
-            # previously built.  This mirrors the builder's `list-versions`
-            # selection so the planner can only ever flag a rebuild whose result
-            # would actually differ from the APK already shipped.
-            #
-            # IMPORTANT: If the recommended probe returns empty (which happens
-            # for ALL Morphe-ecosystem sources — they publish .mpp binaries, not
-            # .json patch-lists), we do NOT fall back to the store's latest
-            # version.  The store's latest is NOT what the builder ships; the
-            # builder ships whatever `java -jar cli list-versions` recommends,
-            # which is embedded in the .mpp and cannot be read without the CLI.
-            # Falling back to the store's latest caused every app to be
-            # needlessly rebuilt every day (e.g. store says YouTube 21.x,
-            # builder ships 20.51.x, planner sees 21 > 20 → rebuild → builder
-            # builds 20.51 again → infinite loop).
-            #
-            # When the patch repo publishes a genuinely new release that adds
-            # support for a newer app version, the SOURCE SIGNATURE changes
-            # (line 850-851 above), which already triggers the rebuild.
-            if not cur_app_ver and old_built_ver:
-                target_ver = fetch_recommended_version(app, src)
-                if target_ver and _is_newer_version(target_ver, old_built_ver):
-                    reasons.append(
-                        f"new-version: built {old_built_ver!r} -> patch {target_ver!r}"
-                    )
-                elif not target_ver:
-                    logging.debug(
-                        f"  {app}/{src}: no patches-list JSON available; "
-                        f"relying on source-signature for rebuild detection"
-                    )
-
-            # Version-agnostic patches: the builder shipped the store's newest
-            # version, so a new app release (no patch change) must trigger a
-            # rebuild. Only entries that were actually built that way are
-            # compared, which prevents version-pinned apps from rebuilding on
-            # every store bump (the loop the old unconditional fallback caused).
-            if (not cur_app_ver and old_built_ver
-                    and (old or {}).get("version_agnostic")):
-                store_latest = fetch_latest_app_version(app)
-                if store_latest and _is_newer_version(store_latest, old_built_ver):
-                    reasons.append(
-                        f"app-updated: built {old_built_ver!r} -> store {store_latest!r}"
-                    )
             old_apk = carried_apk
             if old_apk and old_apk not in existing_apk_set:
                 # Asset-links API is unreliable (returns 0 even when files exist

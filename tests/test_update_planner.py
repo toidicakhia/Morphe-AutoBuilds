@@ -1,12 +1,14 @@
 """Offline tests for the incremental update planner's rebuild triggers.
 
-The planner must rebuild when:
-1. the patch source publishes anything new (source signature changes);
-2. the patches declare support for a newer app version (patches-list target);
-3. the patches are version-agnostic and the app itself got a newer release
-   (recorded on the manifest entry as ``version_agnostic``).
+Patches-only policy: the planner rebuilds ONLY when the patch source
+publishes something new (source signature changes), plus structural cases
+(new entry, no APK recorded, legacy manifest missing built_version;
+FORCE_FULL_REBUILD overrides).
 
-And it must NOT rebuild version-pinned apps merely because the store moved on.
+App-version signals (store-latest bumps, patches-list recommended-target
+bumps, config pin edits) must NOT trigger a rebuild on their own -- a new
+patches release that supports a newer app version flips the signature
+anyway.
 
 Run with: python tests/test_update_planner.py
 """
@@ -57,10 +59,10 @@ def _plan(entry, store_latest="2.0", recommended="", current_sig="sig-1"):
         return planner.plan_incremental(matrix, manifest, [entry["apk"]])
 
 
-def test_version_agnostic_app_rebuilds_when_store_releases_newer_version():
+def test_version_agnostic_app_does_not_rebuild_on_store_bump():
     build, carry, entries = _plan(_entry(agnostic=True), store_latest="2.0")
-    assert build == [{"app_name": "app", "source": "src"}]
-    assert carry == []
+    assert build == []
+    assert carry == ["app-universal-src-v1.0.apk"]
     assert entries["app|src|universal"]["apk"] == "app-universal-src-v1.0.apk"
 
 
@@ -83,9 +85,18 @@ def test_pinned_config_version_does_not_rebuild_on_store_bump():
     assert carry == ["app-universal-src-v1.0.apk"]
 
 
-def test_patches_declaring_a_newer_version_trigger_rebuild():
-    build, _, _ = _plan(_entry(agnostic=False), store_latest="1.0", recommended="2.0")
-    assert build == [{"app_name": "app", "source": "src"}]
+def test_config_version_pin_change_does_not_rebuild():
+    # cur_app_ver (from the app config) differs from the manifest's stored one;
+    # under the patches-only policy that alone is not a rebuild trigger.
+    entry = _entry(agnostic=False, config_version="1.0")
+    build, carry, _ = _plan(entry, store_latest="1.0")
+    assert build == []
+    assert carry == ["app-universal-src-v1.0.apk"]
+
+
+def test_patches_declaring_a_newer_version_do_not_rebuild_without_new_patches():
+    build, carry, _ = _plan(_entry(agnostic=False), store_latest="1.0", recommended="2.0")
+    assert build == [], "a patches-list target bump alone must not rebuild; only a new patches release (signature change) does"
 
 
 def test_patch_source_change_triggers_rebuild():
