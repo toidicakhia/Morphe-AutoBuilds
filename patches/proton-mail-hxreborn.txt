@@ -1,9 +1,11 @@
-# hxreborn/morphe-patches v1.97.0 (audited 2026-12-06): "Override certificate
-# pinning" no longer targets Proton Mail (dropped from the bundle), and every
-# remaining Proton Mail patch depends on SpoofSignaturePatch, which aborts on
-# CI when the input APK's signing block is unreadable. No signature-free patch
-# remains, so exclude the signature-dependent set and let the app build with
-# its defaults, matching the previous signature-free behaviour.
+# hxreborn/morphe-patches v1.105.0 (audited 2026-12-15, Morphe CLI 2.7.0):
+# "Override certificate pinning" no longer targets Proton Mail (dropped from
+# the bundle), and every remaining Proton Mail patch depends on
+# SpoofSignaturePatch, which aborts on CI when the input APK's signing block
+# is unreadable. No signature-free patch remains, so exclude the
+# signature-dependent set and let the app build with its defaults, matching
+# the previous signature-free behaviour. All 11 exclusions below re-verified
+# against v1.105.0 (targets ch.protonmail.android, app versions 7.12.11–7.12.14).
 - Hide layout components
 - Hide upgrade promotions
 - M3E loading indicator
