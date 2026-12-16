@@ -189,18 +189,42 @@ Lines starting with `#` are comments. Inline options pass through:
 Each source lists the patch bundle (`.mpp`) and the CLI jar to fetch from its
 latest (or pinned `dev`) release on GitHub/GitLab/Codeberg.
 
+### When an app cannot be built
+
+Patch authors name the exact build they support (`versionCodes: …`). Mirrors
+often publish a *different* upload under the same version string, and some patch
+sources drop apps entirely. Neither is a pipeline defect, so:
+
+* the auto (incremental) run **skips** that app with a `⚠️ SKIPPED <app>: …`
+  block naming the required versionCode and what each source offered, keeps
+  the previously published APK in place (and its old source signature, so the
+  next run retries it), and the job still succeeds;
+* manual single-app builds run with `STRICT_BUILD=true`, so the job fails
+  when you ask for one app and it cannot be produced.
+
+This means a red build now means a real pipeline problem, not upstream churn.
+
 ### Update detection
 
-`scripts/check_app_updates.py` rebuilds an app when:
-
-1. **the patch source changed** — signature over release tag/date/assets
-   (the CLI jar itself is excluded: it ships several releases a day; set
-   `TOOL_SIGNATURE=minor|exact` to track it), or
-2. **the patches declare a newer supported app version**, or
-3. **the bundle is version-agnostic and the store released a newer app**
-   (only for entries recorded `version_agnostic: true`).
+Patches-only policy: `scripts/check_app_updates.py` rebuilds an app **only
+when its patch source changed** — the signature over the release tag/date/
+assets flips — plus structural cases (new entry, no APK recorded, legacy
+manifest missing `built_version`) and `force_full_rebuild`. App-version
+signals alone (store-latest bumps, patches-list target bumps, config pin
+edits) never trigger a rebuild: a patch release that adds support for a newer
+app version flips the signature anyway. The patching CLI jar itself is
+excluded from the signature by default (it ships several releases a day; set
+`TOOL_SIGNATURE=minor|exact` to track it).
 
 Pinned-version apps never rebuild from store bumps alone.
+
+The GitLab maintenance script (`scripts/gitlab_publish_release.py`, upstream's
+release backend) is kept in sync — including manifest-driven pruning of
+unreferenced APKs (`--prune-only`) — but this fork publishes to GitHub
+Releases via `scripts/github_publish_release.py`, whose cleanup is
+identity-based: a rebuilt app/arch supersedes its older versions, untouched
+apps stay.
+
 
 ### ABI selection policy
 

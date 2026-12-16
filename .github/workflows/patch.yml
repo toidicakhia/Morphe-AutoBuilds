@@ -120,6 +120,10 @@ jobs:
           SOURCE: ${{ inputs.source }}
           ARCH: ${{ inputs.architecture }}
           CI: true
+          # You asked for this one app: an upstream gap (no mirror has the
+          # build the patches target) must fail loudly here instead of being
+          # reported as a skip like in the auto run.
+          STRICT_BUILD: "true"
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -200,31 +204,43 @@ jobs:
           mkdir -p build_records release-apks
 
           FAILURES=0
+          SKIPPED=0
           while IFS= read -r entry; do
             APP_NAME=$(echo "$entry" | jq -r '.app_name')
             SOURCE=$(echo "$entry" | jq -r '.source')
             ARCH=$(echo "$entry" | jq -r '.arch // ""')
             echo ""
             echo "=== Building $APP_NAME | $SOURCE | $ARCH ==="
+            BUILD_LOG="$(mktemp)"
             if APP_NAME="$APP_NAME" SOURCE="$SOURCE" ARCH="$ARCH" CI=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
-              GITHUB_TOKEN="$GITHUB_TOKEN" GH_TOKEN="$GH_TOKEN" python -m src; then
-              echo "✅ Build succeeded: $APP_NAME/$SOURCE/$ARCH"
-              found_apk=false
-              for apk in *.apk; do
-                [ -f "$apk" ] || continue
-                found_apk=true
-                echo "Recording build for: $apk"
-                APK_PATH="$apk" APP_NAME="$APP_NAME" SOURCE="$SOURCE" ARCH="" python scripts/record_build.py || true
-                cp "$apk" release-apks/
-              done
-              if [ "$found_apk" = false ]; then
-                echo "⚠️ Build reported success but no APK found for $APP_NAME/$SOURCE/$ARCH"
-                FAILURES=$((FAILURES + 1))
+              GITHUB_TOKEN="$GITHUB_TOKEN" GH_TOKEN="$GH_TOKEN" python -m src 2>&1 | tee "$BUILD_LOG"; then
+              if grep -q "SKIPPED $APP_NAME" "$BUILD_LOG"; then
+                # Upstream gap (no mirror has the build the patches target, or
+                # the source dropped the app): not a pipeline failure. The
+                # previous APK stays in the release and merge_manifest keeps
+                # the old source_sig, so the next run retries this app.
+                echo "⏭️ Skipped (upstream unavailable): $APP_NAME/$SOURCE/$ARCH"
+                SKIPPED=$((SKIPPED + 1))
+              else
+                echo "✅ Build succeeded: $APP_NAME/$SOURCE/$ARCH"
+                found_apk=false
+                for apk in *.apk; do
+                  [ -f "$apk" ] || continue
+                  found_apk=true
+                  echo "Recording build for: $apk"
+                  APK_PATH="$apk" APP_NAME="$APP_NAME" SOURCE="$SOURCE" ARCH="" python scripts/record_build.py || true
+                  cp "$apk" release-apks/
+                done
+                if [ "$found_apk" = false ]; then
+                  echo "⚠️ Build reported success but no APK found for $APP_NAME/$SOURCE/$ARCH"
+                  FAILURES=$((FAILURES + 1))
+                fi
               fi
             else
               echo "❌ Build failed: $APP_NAME/$SOURCE/$ARCH"
               FAILURES=$((FAILURES + 1))
             fi
+            rm -f "$BUILD_LOG"
             find . -maxdepth 1 -name "*.apk" -type f -delete 2>/dev/null || true
           done < <(jq -c '.[]' build_matrix.json)
 
@@ -232,9 +248,13 @@ jobs:
           echo "📁 APKs ready for release:"
           ls -la release-apks/ || true
           built_count=$(find release-apks -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l)
-          echo "📊 Rebuilt APKs: $built_count (failures: $FAILURES)"
+          echo "📊 Rebuilt APKs: $built_count (failures: $FAILURES, skipped: $SKIPPED)"
 
           if [ "$built_count" -eq 0 ]; then
+            if [ "$SKIPPED" -gt 0 ] && [ "$FAILURES" -eq 0 ]; then
+              echo "⏭️ Every planned build was skipped (upstream unavailable); previous release untouched."
+              exit 0
+            fi
             echo "❌ No rebuilt APKs available"
             exit 1
           fi
