@@ -81,9 +81,9 @@ Per-app patch inclusions/exclusions live in `patches/<app>-<source>.txt`
 * **Fully automated, single job.** One GitHub Actions job
   ([`.github/workflows/patch.yml`](.github/workflows/patch.yml)) runs the
   incremental planner, builds only what changed, and publishes to GitHub
-  Releases. Trigger it manually from the Actions tab — there is no schedule;
-  use `force_full_rebuild` to rebuild everything, or `app_name`/`source`/
-  `arch`/`version` for a one-off manual build.
+  Releases. Runs daily at 06:00 UTC (13:00 ICT) via `schedule`, or manually
+  from the Actions tab; use `force_full_rebuild` to rebuild everything, or
+  `app_name`/`source`/`arch`/`version` for a one-off manual build.
 * **Multi-source downloads.** APKMirror → APKPure → Aptoide → Uptodown →
   APKCombo/APKFab/androidapksbox, with automatic failover. Uptodown resolves
   through its mobile API (not behind the Turnstile challenge); APKMirror
@@ -306,7 +306,8 @@ GH_REPO=toidicakhia/Morphe-AutoBuilds GH_TOKEN=$(gh auth token) GITHUB_REPOSITOR
 
 ### GitHub Actions
 
-`.github/workflows/patch.yml` ("Build") is **manual-dispatch only**:
+`.github/workflows/patch.yml` ("Build") runs **daily at 06:00 UTC**
+(13:00 ICT, `schedule` cron) plus manual dispatch:
 
 * leave `app_name` empty for the auto (incremental planner) build;
   tick `force_full_rebuild` to rebuild everything;
