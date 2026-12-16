@@ -218,12 +218,12 @@ excluded from the signature by default (it ships several releases a day; set
 
 Pinned-version apps never rebuild from store bumps alone.
 
-The GitLab maintenance script (`scripts/gitlab_publish_release.py`, upstream's
-release backend) is kept in sync — including manifest-driven pruning of
-unreferenced APKs (`--prune-only`) — but this fork publishes to GitHub
-Releases via `scripts/github_publish_release.py`, whose cleanup is
-identity-based: a rebuilt app/arch supersedes its older versions, untouched
-apps stay.
+Publishing is GitHub-only: `scripts/github_publish_release.py` uploads to
+the `latest` GitHub release and cleans up identity-based — a rebuilt
+app/arch supersedes its older versions, untouched apps stay. (Upstream's
+GitLab/Codeberg publishing workflows and scripts were removed from this
+fork; GitLab/Codeberg remain supported only as patch-bundle *download*
+sources, e.g. `paresh`.)
 
 
 ### ABI selection policy
