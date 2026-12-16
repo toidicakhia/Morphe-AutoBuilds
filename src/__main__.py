@@ -322,6 +322,11 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             return apk_path
         safe.unlink(missing_ok=True)
         shutil.copy2(apk_path, safe)
+        # The mirror-named original must not linger in the working directory:
+        # release publishing globs *.apk and would upload the stock APK next
+        # to the patched output. The safe copy is the working file from here
+        # on; a failed attempt re-downloads if it needs the original again.
+        apk_path.unlink(missing_ok=True)
         return safe
 
     input_apk = safe_input_name(input_apk)

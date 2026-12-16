@@ -174,7 +174,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-apks
-          find . -maxdepth 1 -name "*.apk" -exec cp {} release-apks/ \;
+          # Same scoping as the auto loop: only this app's build outputs
+          # ({app}-{arch}-{bundle}-v{version}.apk), never stock mirror APKs
+          # or tool APKs sharing the working directory.
+          for apk in "${{ inputs.app_name }}"-*.apk; do
+            [ -f "$apk" ] || continue
+            case "$apk" in
+              *-input.apk) continue ;;
+              *-v[0-9]*.apk) ;;
+              *) continue ;;
+            esac
+            cp "$apk" release-apks/
+          done
           count=$(find release-apks -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l)
           if [ "$count" -eq 0 ]; then
             echo "No APKs found to publish"
@@ -234,8 +245,19 @@ jobs:
               else
                 echo "✅ Build succeeded: $APP_NAME/$SOURCE/$ARCH"
                 found_apk=false
-                for apk in *.apk; do
+                # Only this app's build outputs may be recorded/published.
+                # The working directory also holds the stock mirror APK
+                # (com.google.android.youtube_..._apkmirror.com.apk) and
+                # tool APKs dropped by patch bundles (hush-unpacker-*.apk);
+                # a bare *.apk glob leaked those into the release.
+                # Outputs look like {app}-{arch}-{bundle}-v{version}.apk.
+                for apk in "${APP_NAME}"-*.apk; do
                   [ -f "$apk" ] || continue
+                  case "$apk" in
+                    *-input.apk) continue ;;
+                    *-v[0-9]*.apk) ;;
+                    *) continue ;;
+                  esac
                   found_apk=true
                   echo "Recording build for: $apk"
                   APK_PATH="$apk" APP_NAME="$APP_NAME" SOURCE="$SOURCE" ARCH="" python scripts/record_build.py || true
