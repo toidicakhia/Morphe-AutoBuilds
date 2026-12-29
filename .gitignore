@@ -3,3 +3,4 @@ NUL
 morphe-data/
 .venv/
 .deps/
+.cache/

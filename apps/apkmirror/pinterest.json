@@ -1,6 +1,7 @@
 {
   "org": "pinterest",
-  "name": "pinterest-pinterest",
+  "name": "pinterest-one-destination-for-a-world-of-inspiration",
+  "release_prefix": "pinterest",
   "type": "BUNDLE",
   "arch": "arm64-v8a",
   "dpi": "120-640dpi",

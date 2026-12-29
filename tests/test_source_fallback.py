@@ -138,34 +138,42 @@ def test_unsupported_package_is_skipped_on_scheduled_runs():
         assert pipeline._build_or_skip("app", "src", ["universal"]) == []
 
 
-def test_apkmirror_is_retried_when_cloudflare_blocks_it():
-    """A blocked APKMirror must not cost the app its only source of Meta builds."""
+def test_apkmirror_is_not_retried_once_cloudflare_blocks_it():
+    """A blocked APKMirror must fall through to the other mirrors immediately.
+
+    The old outer retry slept 10s and repeated the whole APKMirror attempt; on
+    shared CI IPs FlareSolverr then failed four more times (~4 min) per app/arch.
+    """
     import shutil as _shutil
 
     attempts = []
+    other_calls = []
 
-    def flaky_apkmirror(*args, **kwargs):
+    def blocked_apkmirror(*args, **kwargs):
         attempts.append(1)
-        if len(attempts) == 1:
-            downloader.apkmirror._blocked_by_cloudflare = True
-            return None, None, []
-        downloader.apkmirror._blocked_by_cloudflare = False
+        downloader.apkmirror._blocked_by_cloudflare = True
         return None, None, []
 
-    methods = {name: (lambda *a, **k: (None, None, [])) for name in METHOD_NAMES}
-    methods["download_apkmirror"] = flaky_apkmirror
+    def no_download(name):
+        def _inner(*args, **kwargs):
+            other_calls.append(name)
+            return None, None, []
+        return _inner
+
+    methods = {name: no_download(name) for name in METHOD_NAMES}
+    methods["download_apkmirror"] = blocked_apkmirror
 
     tools = _fake_tools()
     try:
         with mock.patch.object(downloader, "download_required", lambda source: (tools, "src")), \
-             mock.patch.multiple(downloader, **methods), \
-             mock.patch.object(pipeline.time, "sleep", lambda *_: None):
+             mock.patch.multiple(downloader, **methods):
             pipeline.run_build("app", "src", "universal")
     finally:
         downloader.apkmirror._blocked_by_cloudflare = False
         _shutil.rmtree(WORK, ignore_errors=True)
 
-    assert len(attempts) == 2, f"APKMirror should be attempted twice, got {len(attempts)}"
+    assert len(attempts) == 1, f"APKMirror should be attempted once, got {len(attempts)}"
+    assert other_calls == [n for n in METHOD_NAMES if n != "download_apkmirror"]
 
 
 def main():

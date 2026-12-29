@@ -1,7 +1,7 @@
 {
     "org": "proton-technologies-ag",
     "name": "protonvpn-secure-and-free-vpn",
-    "release_prefix": "proton-vpn-fast-secure-vpn",
+    "release_prefix": "proton-vpn-secure-fast-vpn",
     "type": "BUNDLE",
     "arch": "universal",
     "dpi": "nodpi",

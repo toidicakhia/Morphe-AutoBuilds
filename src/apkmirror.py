@@ -1,7 +1,9 @@
+import os
 import re
 import json
 import time
 import logging
+from pathlib import Path
 from bs4 import BeautifulSoup
 from urllib.parse import quote
 from src import session, utils
@@ -14,6 +16,53 @@ _main_page_cache: dict[str, tuple[int, bytes]] = {}
 
 class ApkMirrorBlocked(RuntimeError):
     """APKMirror declined this runner before it served an application page."""
+
+
+# A persistent 429 from APKMirror is remembered across the separate build
+# processes of one job so every remaining app does not repeat the 15s backoff
+# only to be rate-limited again. The state file is job-local (.cache/).
+_DEFAULT_COOLDOWN_FILE = ".cache/apkmirror_cooldown.json"
+_DEFAULT_COOLDOWN_SECONDS = 600
+
+
+def _cooldown_path() -> Path:
+    return Path(os.environ.get("APKMIRROR_STATE_FILE", "").strip() or _DEFAULT_COOLDOWN_FILE)
+
+
+def _cooldown_seconds() -> float:
+    raw = os.environ.get("APKMIRROR_COOLDOWN_SECONDS")
+    if raw is None or not raw.strip():
+        return float(_DEFAULT_COOLDOWN_SECONDS)
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return float(_DEFAULT_COOLDOWN_SECONDS)
+
+
+def _in_rate_limit_cooldown() -> bool:
+    try:
+        data = json.loads(_cooldown_path().read_text(encoding="utf-8"))
+        return float(data.get("until", 0)) > time.time()
+    except Exception:
+        return False
+
+
+def _record_rate_limit_cooldown() -> None:
+    seconds = _cooldown_seconds()
+    if seconds <= 0:
+        return
+    path = _cooldown_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"until": time.time() + seconds}), encoding="utf-8")
+        os.replace(tmp, path)
+        logging.warning(
+            "APKMirror rate-limit cooldown active for %ds; later builds will skip APKMirror",
+            int(seconds),
+        )
+    except Exception as exc:
+        logging.debug("Could not save APKMirror cooldown state: %s", exc)
 
 
 def _app_slug_candidates(config: dict) -> list[str]:
@@ -32,7 +81,7 @@ def _app_slug_candidates(config: dict) -> list[str]:
     return list(dict.fromkeys(slug for slug in candidates if slug))
 
 
-def _cf_get(url, **kwargs):
+def _cf_get(url, allow_browser: bool = True, **kwargs):
     """Fetch with Cloudflare handling via the CI browser service.
 
     When APKMirror serves a Turnstile challenge, route the request through
@@ -40,22 +89,27 @@ def _cf_get(url, **kwargs):
     seen, stay in trawl mode for the rest of the build instead of abandoning
     APKMirror: cookies from the rendered page are reused, and trawl is used
     again if a later request gets challenged.
+
+    `allow_browser=False` skips trawl/FlareSolverr for endpoints that are
+    known to be challenged (APKMirror's search URLs) so a direct 403 fails
+    fast instead of paying a 45-60s browser solve.
     """
     global _blocked_by_cloudflare, _use_trawl
-    if _blocked_by_cloudflare:
+    if _blocked_by_cloudflare or _in_rate_limit_cooldown():
         raise ApkMirrorBlocked("APKMirror blocked this runner earlier in the build")
 
     kwargs.setdefault("timeout", 20)
 
     def _via_trawl():
-        """Render the page through trawl (or FlareSolverr) and sync cookies."""
+        """Render the page through trawl (the optional CI browser service) and sync cookies.
+
+        This used to fall back to FlareSolverr when trawl was absent, duplicating
+        the FlareSolverr attempt below: one challenge cost four solves (~4 min).
+        Keep trawl-only here; `_via_flaresolverr` owns the FlareSolverr path.
+        """
         from src import trawl
 
         rendered = trawl.fetch(url)
-        if not rendered:
-            from src import flaresolverr
-
-            rendered = flaresolverr.get_with_bypass(url, session=None, timeout=45)
         if rendered:
             for name, value in rendered.cookies.items():
                 session.cookies.set(name, value, domain=".apkmirror.com")
@@ -92,11 +146,18 @@ def _cf_get(url, **kwargs):
         cookies = result.get("cookies") or {}
         for name, value in cookies.items():
             session.cookies.set(name, value, domain=".apkmirror.com")
+        # cf_clearance is bound to the User-Agent that solved the challenge.
+        # Keep the session's UA in sync (as _via_trawl does) so subsequent
+        # direct requests reuse the clearance instead of being challenged again.
+        ua = result.get("user_agent")
+        if ua:
+            session.headers["User-Agent"] = ua
         logging.info("APKMirror page obtained through FlareSolverr")
         return flaresolverr.FlareSolverrResponse(
             url=result.get("url") or url,
             html=result["html"],
             cookies=cookies,
+            user_agent=ua,
         )
 
     def _is_challenge(response) -> bool:
@@ -111,12 +172,13 @@ def _cf_get(url, **kwargs):
         response = session.get(url, **kwargs)
         if not _is_challenge(response):
             return response
-        try:
-            rendered = _via_trawl()
-            if rendered:
-                return rendered
-        except Exception as exc:
-            logging.debug("APKMirror browser-service retry failed: %s", exc)
+        if allow_browser:
+            try:
+                rendered = _via_trawl()
+                if rendered:
+                    return rendered
+            except Exception as exc:
+                logging.debug("APKMirror browser-service retry failed: %s", exc)
 
     response = session.get(url, **kwargs)
     for backoff in (5, 10):
@@ -128,17 +190,24 @@ def _cf_get(url, **kwargs):
         response = session.get(url, **kwargs)
     if response.status_code == 429:
         _blocked_by_cloudflare = True
+        _record_rate_limit_cooldown()
         logging.warning("APKMirror persisted in rate-limiting (429); skipping APKMirror for this build")
         raise ApkMirrorBlocked("APKMirror rate-limited (429)")
     if _is_challenge(response):
+        if not allow_browser:
+            logging.info(
+                "APKMirror challenged %s (browser fallback disabled for this URL)",
+                url,
+            )
+            raise ApkMirrorBlocked("APKMirror Cloudflare challenge")
         # CI jobs provide browser services: trawl (optional, TRAWL_URL) and
         # FlareSolverr (the service the workflows already start for the other
         # providers). Try them instead of giving up on APKMirror: the correct
         # build for apps such as Facebook is only served here, while the
         # fallback mirrors may only have a different upload of that version.
         # Each service is tried once: flaresolverr.solve() already retries
-        # internally, and run_build retries the whole APKMirror source once, so
-        # stacking more loops here would only make a hopeless challenge slow.
+        # internally and puts repeatedly failing hosts in a cooldown, so a
+        # hopeless challenge costs one solve instead of minutes per build.
         for label, browser in (("trawl", _via_trawl), ("FlareSolverr", _via_flaresolverr)):
             try:
                 rendered = browser()
@@ -149,10 +218,10 @@ def _cf_get(url, **kwargs):
                 if label == "trawl":
                     _use_trawl = True
                 return rendered
-        _blocked_by_cloudflare = True
         logging.warning(
-            "APKMirror served a Cloudflare challenge and no browser service "
-            "could fetch the page; skipping APKMirror for this build."
+            "APKMirror served a Cloudflare challenge for %s and no browser "
+            "service could fetch the page; skipping this page.",
+            url,
         )
         raise ApkMirrorBlocked("APKMirror Cloudflare challenge")
     return response
@@ -180,10 +249,16 @@ def extract_base_version(version: str) -> str:
 
 
 def _get_main_page(main_url: str) -> tuple[int, bytes]:
-    """Fetch an app main page once per get_download_link invocation."""
+    """Fetch an app main page once per build process (shared across arches)."""
     if main_url in _main_page_cache:
         return _main_page_cache[main_url]
-    response = _cf_get(main_url)
+    try:
+        response = _cf_get(main_url)
+    except ApkMirrorBlocked:
+        # Remember the blocked page for the rest of the process so the same
+        # challenge is not requested again for every ABI/build attempt.
+        _main_page_cache[main_url] = (0, b"")
+        raise
     result = (response.status_code, response.content)
     _main_page_cache[main_url] = result
     return result
@@ -248,7 +323,9 @@ def discover_app_main_url(config: dict) -> str | None:
             logging.info(f"Searching APKMirror for app: {search_url}")
             
             try:
-                response = _cf_get(search_url)
+                # APKMirror's search endpoint is challenged even for clean
+                # requests; fail fast instead of spending a browser solve here.
+                response = _cf_get(search_url, allow_browser=False)
                 if response.status_code != 200:
                     continue
                 
@@ -394,49 +471,41 @@ def _scrape_release_url_from_soup(
 
     return None
 
-def find_release_page_from_main(
+def _search_release_page_from_main(
     version: str,
     config: dict,
     build_number: str = None,
     build_format: str = None,
     allow_prerelease: bool = False,
 ) -> str | None:
-    """Scrape the main app listing page on APKMirror to find the correct release page URL
-    for a specific version. This avoids URL construction from config fields, which may not
-    match APKMirror's actual URL slugs (e.g., 'duolingo' vs 'duolingo-language-lessons').
-    
-    Strategy:
-    1. Try the configured main page (org/name from config)
-    2. If that 404s, use APKMirror search to discover the correct main page URL
-    3. Search APKMirror releases directly (finds older releases off page 1)
-    
-    Returns the full release page URL if found, or None if scraping fails."""
-    try:
-        # Step 1: Try configured main page first (works for most apps)
-        main_url = f"{base_url}/apk/{config['org']}/{config['name']}/"
-        main_status, main_content = _get_main_page(main_url)
-        search_cfg = config
-        strict_search = False
+    """Last-resort APKMirror search for a release page URL.
 
-        if main_status == 200:
-            strict_search = True
-            soup = BeautifulSoup(main_content, "html.parser")
-            result = _scrape_release_url_from_soup(
-                soup, version, config, build_number, build_format, allow_prerelease
-            )
-            if result:
-                return result
-            logging.debug(f"Main page accessible but no version match: {main_url}")
-        else:
-            logging.info(f"Configured main page returned {main_status}: {main_url}")
-        
-        # Step 2: Only discover alternate main URL when configured main_url failed
+    APKMirror's search endpoints are Cloudflare-challenged for ordinary direct
+    requests, so `_cf_get(..., allow_browser=False)` fails fast here instead of
+    spending a 45-60s browser solve. Callers try the main listing and direct
+    URL construction first.
+    """
+    try:
+        main_url = f"{base_url}/apk/{config['org']}/{config['name']}/"
+        main_status = _main_page_cache.get(main_url, (0, b""))[0]
+        search_cfg = config
+        strict_search = main_status == 200
+
+        # Discover an alternate main page only when the configured one failed.
         if main_status != 200:
-            discovered_url = discover_app_main_url(config)
+            try:
+                discovered_url = discover_app_main_url(config)
+            except ApkMirrorBlocked as exc:
+                logging.info("APKMirror app search blocked (%s); skipping discovery", exc)
+                discovered_url = None
             if discovered_url and discovered_url != main_url:
                 logging.info(f"Trying discovered main page: {discovered_url}")
-                d_resp = _cf_get(discovered_url)
-                if d_resp.status_code == 200:
+                try:
+                    d_resp = _cf_get(discovered_url)
+                except ApkMirrorBlocked as exc:
+                    logging.info("APKMirror discovered main page blocked (%s)", exc)
+                    d_resp = None
+                if d_resp is not None and d_resp.status_code == 200:
                     strict_search = True
                     disc_parts = discovered_url.rstrip("/").split("/")
                     if len(disc_parts) >= 2:
@@ -448,7 +517,6 @@ def find_release_page_from_main(
                     if result:
                         return result
 
-        # Step 3: Release-level search fallback for older versions off page 1
         ver_query = f"{version} build {build_number}" if (build_number and build_format == "build_suffix") else version
         queries = []
         if config.get("package"):
@@ -460,7 +528,11 @@ def find_release_page_from_main(
                 break
             search_url = f"{base_url}/?post_type=app_release&searchtype=apk&s={quote(q)}"
             logging.info(f"Searching APKMirror releases: {search_url}")
-            s_resp = _cf_get(search_url)
+            try:
+                s_resp = _cf_get(search_url, allow_browser=False)
+            except ApkMirrorBlocked as exc:
+                logging.info("APKMirror release search blocked (%s); skipping search", exc)
+                break
             if s_resp.status_code == 200:
                 s_soup = BeautifulSoup(s_resp.content, "html.parser")
                 result = _scrape_release_url_from_soup(
@@ -474,20 +546,157 @@ def find_release_page_from_main(
                 )
                 if result:
                     return result
-        
-        logging.debug(f"Could not find release page URL from main listing for version {version}")
+        logging.debug(f"Could not find release page URL by searching for version {version}")
         return None
-        
-    except ApkMirrorBlocked:
-        raise
+    except Exception as e:
+        logging.debug(f"Error searching APKMirror for release URL: {e}")
+        return None
+
+
+def find_release_page_from_main(
+    version: str,
+    config: dict,
+    build_number: str = None,
+    build_format: str = None,
+    allow_prerelease: bool = False,
+    search: bool = True,
+) -> str | None:
+    """Scrape the main app listing page on APKMirror for a release URL.
+
+    Strategy:
+    1. Try the configured main page (org/name from config).
+    2. If `search` is true, fall through to `_search_release_page_from_main`.
+
+    Callers that can construct release URLs from config pass `search=False` and
+    only use the search endpoints as a last resort, because those endpoints
+    are Cloudflare-challenged while direct release URLs usually are not.
+    """
+    try:
+        main_url = f"{base_url}/apk/{config['org']}/{config['name']}/"
+        try:
+            main_status, main_content = _get_main_page(main_url)
+        except ApkMirrorBlocked as exc:
+            logging.info(f"Configured main page blocked: {main_url} ({exc})")
+            main_status, main_content = 0, b""
+
+        if main_status == 200:
+            soup = BeautifulSoup(main_content, "html.parser")
+            result = _scrape_release_url_from_soup(
+                soup, version, config, build_number, build_format, allow_prerelease
+            )
+            if result:
+                return result
+            logging.debug(f"Main page accessible but no version match: {main_url}")
+        else:
+            logging.info(f"Configured main page returned {main_status}: {main_url}")
+
+        if not search:
+            return None
+        return _search_release_page_from_main(
+            version, config, build_number, build_format, allow_prerelease
+        )
     except Exception as e:
         logging.debug(f"Error scraping main page for release URL: {e}")
         return None
 
+
+def _has_version_token(text: str, ver: str) -> bool:
+    if not text or not ver:
+        return False
+    for cand in (ver, ver.replace(".", "-")):
+        if re.search(rf"(?<![\d.]){re.escape(cand)}(?![\d.])", text):
+            return True
+    return False
+
+
+def _constructed_release_urls(
+    version: str,
+    config: dict,
+    build_number: str = None,
+    build_format: str = None,
+) -> list[str]:
+    """Build likely APKMirror release URLs from config slugs and the version."""
+    version_parts = version.split('.')
+    release_name = config.get('release_prefix') or config['name']
+    app_slugs = _app_slug_candidates(config)
+    org = config.get('org', '')
+
+    url_depths = [len(version_parts)]
+    if len(version_parts) >= 3 and version_parts[-1] == '0':
+        url_depths.append(len(version_parts) - 1)
+
+    release_patterns = []
+    plain_patterns = []
+    encoded_release_name = quote(release_name, safe='')
+    encoded_org = quote(org, safe='')
+    for i in url_depths:
+        current_ver_str = "-".join(version_parts[:i])
+        if build_number and i == len(version_parts):
+            if build_format == 'build_suffix':
+                current_ver_str = current_ver_str + "-build-" + build_number
+            else:
+                parts = version_parts[:i]
+                parts[-1] = parts[-1] + build_number
+                current_ver_str = "-".join(parts)
+        # Versions like SoundCloud's "2026.12.04-release" already carry the
+        # release suffix; do not build "...-release-release/" URLs.
+        release_ver = current_ver_str
+        if not release_ver.lower().endswith("-release"):
+            release_ver = release_ver + "-release"
+
+        for app_slug in app_slugs:
+            encoded_name = quote(app_slug, safe='')
+            release_patterns.append(
+                f"{base_url}/apk/{org}/{encoded_name}/{encoded_release_name}-{release_ver}/"
+            )
+            if release_name != app_slug:
+                release_patterns.append(
+                    f"{base_url}/apk/{org}/{encoded_name}/{encoded_name}-{release_ver}/"
+                )
+            if org and org != release_name and org != app_slug:
+                release_patterns.append(
+                    f"{base_url}/apk/{org}/{encoded_name}/{encoded_org}-{release_ver}/"
+                )
+            plain_patterns.append(
+                f"{base_url}/apk/{org}/{encoded_name}/{encoded_release_name}-{current_ver_str}/"
+            )
+            if release_name != app_slug:
+                plain_patterns.append(
+                    f"{base_url}/apk/{org}/{encoded_name}/{encoded_name}-{current_ver_str}/"
+                )
+            if org and org != release_name and org != app_slug:
+                plain_patterns.append(
+                    f"{base_url}/apk/{org}/{encoded_name}/{encoded_org}-{current_ver_str}/"
+                )
+    return list(dict.fromkeys(release_patterns + plain_patterns))
+
+
+def _version_checks(
+    version: str,
+    build_number: str = None,
+    build_format: str = None,
+) -> list[str]:
+    version_parts = version.split('.')
+    checks = [version, version.replace('.', '-')]
+    base = re.sub(r'[-_ ](?:release|stable)$', '', version, flags=re.IGNORECASE)
+    if base != version:
+        checks.append(base)
+        checks.append(base.replace('.', '-'))
+    if len(version_parts) >= 3 and version_parts[-1] == '0':
+        trimmed = ".".join(version_parts[:-1])
+        checks.append(trimmed)
+        checks.append(trimmed.replace('.', '-'))
+    if build_number:
+        if build_format == 'build_suffix':
+            checks.append(f"{version} build {build_number}")
+            checks.append(f"{version.replace('.', '-')}-build-{build_number}")
+        else:
+            checks.append(f"{version}({build_number})")
+    return list(dict.fromkeys(c for c in checks if c))
+
 def get_download_link(version: str, app_name: str, config: dict, arch: str = None) -> str:
     global _blocked_by_cloudflare
     _blocked_by_cloudflare = False
-    _main_page_cache.clear()
     if not version:
         logging.error(f"No version provided for {app_name}")
         return None
@@ -529,183 +738,108 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
 
     if _blocked_by_cloudflare:
         return None
-    
-    version_parts = version.split('.')
+
+    version_checks = _version_checks(version, build_number, build_format)
     found_soup = None
     correct_version_page = False
-    
-    # --- PRIMARY APPROACH: Scrape the main app page for the correct release URL ---
-    # This is more reliable than constructing URLs from config fields, because
-    # APKMirror's actual URL slugs often differ from config values
-    # (e.g., 'duolingo' slug vs 'duolingo-language-lessons' actual release name)
-    scraped_url = find_release_page_from_main(
-        version, config, build_number, build_format, allow_prerelease=want_prerelease
-    )
-    def _has_version_token(text: str, ver: str) -> bool:
-        if not text or not ver:
-            return False
-        for cand in (ver, ver.replace(".", "-")):
-            if re.search(rf"(?<![\d.]){re.escape(cand)}(?![\d.])", text):
-                return True
-        return False
+    tried_urls: set[str] = set()
 
+    def _consider_release_url(url: str) -> str | None:
+        """Validate one release page URL. Returns 'ok', 'stop' or None."""
+        nonlocal found_soup, correct_version_page
+        if _blocked_by_cloudflare:
+            return 'stop'
+        if url in tried_urls:
+            return None
+        tried_urls.add(url)
+        logging.info(f"Checking release URL: {url}")
+        try:
+            response = _cf_get(url)
+        except ApkMirrorBlocked as exc:
+            # One challenged page means the rest of this app's APKMirror URLs
+            # will be challenged too; stop probing instead of hammering CF.
+            logging.info(f"APKMirror challenge on {url} ({exc}); stopping URL probes")
+            return 'stop'
+        except Exception as e:
+            logging.warning(f"Error checking {url}: {str(e)[:50]}")
+            return None
+
+        if response.status_code == 200:
+            soup = BeautifulSoup(response.content, "html.parser")
+            page_text = soup.get_text()
+            has_variants = soup.find('div', class_='variants-table') is not None
+            is_correct_page = False
+            if has_variants:
+                for check in version_checks:
+                    if _has_version_token(page_text, check):
+                        is_correct_page = True
+                        break
+                if not is_correct_page:
+                    title_tag = soup.find('title')
+                    headings = soup.find_all(['h1', 'h2', 'h3'])
+                    for node in [*headings, *([title_tag] if title_tag else [])]:
+                        node_text = node.get_text()
+                        if any(_has_version_token(node_text, c) for c in version_checks):
+                            is_correct_page = True
+                            break
+            if is_correct_page:
+                logging.info(f"✓ Correct version page found: {response.url}")
+                found_soup = soup
+                correct_version_page = True
+                return 'ok'
+            logging.warning(f"Page found but not a variant release for version {version}: {url}")
+            if has_variants and found_soup is None:
+                found_soup = soup
+                logging.warning("Saved as fallback page (may list multiple versions)")
+            return None
+        if response.status_code == 404:
+            logging.info(f"URL not found (404): {url}")
+            return None
+        logging.warning(f"URL {url} returned status {response.status_code}")
+        return None
+
+    # --- PRIMARY APPROACH: Scrape the main app listing ---
+    # This is reliable for current versions, but main pages only show the most
+    # recent releases and are Cloudflare-challenged for some apps (Meta).
+    scraped_url = None
+    try:
+        scraped_url = find_release_page_from_main(
+            version, config, build_number, build_format,
+            allow_prerelease=want_prerelease, search=False,
+        )
+    except ApkMirrorBlocked as exc:
+        logging.info(f"APKMirror main page blocked for {app_name} v{version}: {exc}")
+    status = None
     if scraped_url:
         logging.info(f"Trying scraped release URL: {scraped_url}")
-        try:
-            response = _cf_get(scraped_url)
-            if response.status_code == 200:
-                soup = BeautifulSoup(response.content, "html.parser")
-                page_text = soup.get_text()
-                if _has_version_token(page_text, version):
-                    logging.info(f"✓ Scraped release page validated: {response.url}")
-                    found_soup = soup
-                    correct_version_page = True
-                else:
-                    logging.warning(f"Scraped URL returned page but version {version} not found in content")
-        except ApkMirrorBlocked:
-            return None
-        except Exception as e:
-            logging.warning(f"Error fetching scraped URL: {e}")
+        status = _consider_release_url(scraped_url)
 
-    # Once Cloudflare has challenged or rate-limited this runner, generated URL probes cannot
-    # succeed. Stop here so one app does not emit misleading 404s for every
-    # possible release slug and the configured fallback can run immediately.
-    if _blocked_by_cloudflare:
-        return None
-    
     # --- FALLBACK: Construct URLs from config fields ---
-    # Only used if scraping the main page didn't work
-    if not correct_version_page:
+    # Try these before APKMirror's search endpoint, which is Cloudflare-
+    # challenged even for clean requests and used to make pinned/older
+    # versions (reddit, adguard, proton-pass/mail) impossible to fetch.
+    if status not in ('ok', 'stop') and not _blocked_by_cloudflare:
         logging.info("Scraping didn't find the page, falling back to URL construction...")
-        # Use release_prefix if available, otherwise use app name
-        release_name = config.get('release_prefix', config['name'])
-        app_slugs = _app_slug_candidates(config)
-        
-        url_depths = [len(version_parts)]
-        if len(version_parts) >= 3 and version_parts[-1] == '0':
-            url_depths.append(len(version_parts) - 1)
-
-        # Probe exact version (and optional trailing '.0' trim only; never drop non-zero parts)
-        for i in url_depths:
-            current_ver_str = "-".join(version_parts[:i])
-            current_ver_dot = ".".join(version_parts[:i])
-            
-            # If build number exists, append it to the last version part in URL
-            if build_number and i == len(version_parts):
-                if build_format == 'build_suffix':
-                    # e.g., "6-6" + "build-006" -> "6-6-build-006"
-                    current_ver_str = current_ver_str + "-build-" + build_number
-                else:
-                    # e.g., "32-30-0" + "1575420" -> "32-30-01575420"
-                    parts = version_parts[:i]
-                    parts[-1] = parts[-1] + build_number
-                    current_ver_str = "-".join(parts)
-            
-            # Generate ALL possible URL patterns in priority order
-            url_patterns = []
-            
-            # URL-encode the release_name to handle unicode characters like ․
-            encoded_release_name = quote(release_name, safe='')
-            org = config.get('org', '')
-            encoded_org = quote(org, safe='')
-
-            for app_slug in app_slugs:
-                encoded_name = quote(app_slug, safe='')
-
-                # Prefer the explicit release slug; it is more stable than a
-                # display name and supports apps whose title changes over time.
-                url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_release_name}-{current_ver_str}-release/")
-
-                if release_name != app_slug:
-                    url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_name}-{current_ver_str}-release/")
-
-                if org and org != release_name and org != app_slug:
-                    url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_org}-{current_ver_str}-release/")
-
-                url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_release_name}-{current_ver_str}/")
-
-                if release_name != app_slug:
-                    url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_name}-{current_ver_str}/")
-
-                if org and org != release_name and org != app_slug:
-                    url_patterns.append(f"{base_url}/apk/{org}/{encoded_name}/{encoded_org}-{current_ver_str}/")
-            
-            # Remove duplicate patterns
-            url_patterns = list(dict.fromkeys(url_patterns))
-            
-            for url in url_patterns:
-                if _blocked_by_cloudflare:
-                    return None
-                logging.info(f"Checking potential release URL: {url}")
-                
-                try:
-                    response = _cf_get(url)
-                    if response.status_code == 200:
-                        soup = BeautifulSoup(response.content, "html.parser")
-                        page_text = soup.get_text()
-                        
-                        # VALIDATION: Check if this page actually serves variants for our version
-                        has_variants = soup.find('div', class_='variants-table') is not None
-                        version_checks = [
-                            version,
-                            version.replace('.', '-'),
-                            current_ver_str,
-                            current_ver_dot,
-                        ]
-                        if build_number:
-                            if build_format == 'build_suffix':
-                                version_checks.append(f"{version} build {build_number}")
-                                version_checks.append(f"{version.replace('.', '-')}-build-{build_number}")
-                            else:
-                                version_checks.append(f"{version}({build_number})")
-
-                        title_tag = soup.find('title')
-                        headings = soup.find_all(['h1', 'h2', 'h3'])
-                        
-                        is_correct_page = False
-                        for check in dict.fromkeys(c for c in version_checks if c):
-                            if _has_version_token(page_text, check) and has_variants:
-                                is_correct_page = True
-                                break
-                        if not is_correct_page and has_variants:
-                            for node in [*headings, *([title_tag] if title_tag else [])]:
-                                node_text = node.get_text()
-                                if any(_has_version_token(node_text, c) for c in version_checks if c):
-                                    is_correct_page = True
-                                    break
-                        
-                        if is_correct_page:
-                            logging.info(f"✓ Correct version page found: {response.url}")
-                            found_soup = soup
-                            correct_version_page = True
-                            break
-                        else:
-                            logging.warning(f"Page found but not a variant release for version {version}: {url}")
-                            if has_variants and found_soup is None:
-                                found_soup = soup
-                                logging.warning("Saved as fallback page (may list multiple versions)")
-                            continue
-                            
-                    elif response.status_code == 404:
-                        logging.info(f"URL not found (404): {url}")
-                        continue
-                    else:
-                        logging.warning(f"URL {url} returned status {response.status_code}")
-                        continue
-                        
-                except ApkMirrorBlocked:
-                    return None
-                except Exception as e:
-                    logging.warning(f"Error checking {url}: {str(e)[:50]}")
-                    continue
-            
-            if correct_version_page:
+        for url in _constructed_release_urls(version, config, build_number, build_format):
+            if _blocked_by_cloudflare:
                 break
-    
+            status = _consider_release_url(url)
+            if status in ('ok', 'stop'):
+                break
+
+    # --- LAST RESORT: APKMirror search/discovery ---
+    if status not in ('ok', 'stop') and not _blocked_by_cloudflare:
+        searched_url = _search_release_page_from_main(
+            version, config, build_number, build_format, allow_prerelease=want_prerelease
+        )
+        if searched_url:
+            logging.info(f"Trying searched release URL: {searched_url}")
+            status = _consider_release_url(searched_url)
+
     # If we didn't find the exact version page but found a fallback
     if not correct_version_page and found_soup:
         logging.warning(f"Using fallback page for {app_name} {version} (may contain multiple versions)")
-    
+
     if not found_soup:
         logging.error(f"Could not find any release page for {app_name} {version}")
         return None
